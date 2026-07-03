@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Ring — Exclusão Mútua Distribuída</title>
+<style>
+  :root{
+    --bg:#0a0e1a; --panel:#111729; --panel-2:#0d1322; --line:#1f2942;
+    --ink:#e6ebf5; --muted:#7c89a4; --faint:#4a5570;
+    --token:#ffcf5c; --primary:#5b8cff; --cs:#2bd6a7; --wait:#a78bfa;
+    --dead:#5a6480; --danger:#ff5d6c;
+    --mono:ui-monospace,"JetBrains Mono","SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:
+      radial-gradient(1200px 700px at 78% -10%, rgba(91,140,255,.10), transparent 60%),
+      radial-gradient(900px 600px at 10% 110%, rgba(43,214,167,.06), transparent 55%),
+      var(--bg);
+    color:var(--ink); font-family:var(--sans);
+    min-height:100vh; line-height:1.45;
+  }
+  .wrap{max-width:1240px; margin:0 auto; padding:26px 22px 60px}
+
+  /* Cabeçalho */
+  header{display:flex; align-items:baseline; justify-content:space-between;
+    gap:16px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:18px}
+  .eyebrow{font-family:var(--mono); font-size:11px; letter-spacing:.28em;
+    text-transform:uppercase; color:var(--muted)}
+  h1{font-family:var(--mono); font-weight:600; font-size:clamp(20px,3.4vw,30px);
+    margin:6px 0 0; letter-spacing:-.01em}
+  h1 .dim{color:var(--faint)}
+  .sub{font-size:13px; color:var(--muted); max-width:48ch}
+
+  /* Lâmpada de invariante */
+  .lamp{display:flex; align-items:center; gap:11px; font-family:var(--mono);
+    font-size:12px; letter-spacing:.06em; padding:10px 14px; border-radius:10px;
+    border:1px solid var(--line); background:var(--panel)}
+  .lamp .dot{width:11px; height:11px; border-radius:50%; background:var(--cs);
+    box-shadow:0 0 0 0 rgba(43,214,167,.55); animation:pulse 2.4s ease-out infinite}
+  .lamp.bad{border-color:var(--danger)}
+  .lamp.bad .dot{background:var(--danger); animation:pulse-bad .6s ease-out infinite}
+  .lamp small{color:var(--muted); display:block; letter-spacing:.18em; font-size:9.5px}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(43,214,167,.5)}
+    100%{box-shadow:0 0 0 10px rgba(43,214,167,0)}}
+  @keyframes pulse-bad{0%{box-shadow:0 0 0 0 rgba(255,93,108,.6)}
+    100%{box-shadow:0 0 0 12px rgba(255,93,108,0)}}
+
+  /* Layout principal */
+  .grid{display:grid; grid-template-columns:1.15fr .85fr; gap:22px; margin-top:22px}
+  @media(max-width:920px){.grid{grid-template-columns:1fr}}
+
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:16px}
+  .stage{padding:14px; display:flex; flex-direction:column; align-items:center;
+    position:relative; overflow:hidden}
+  svg{width:100%; height:auto; max-width:560px; display:block}
+
+  /* Painel de status sobre o palco */
+  .readout{position:absolute; top:16px; left:16px; font-family:var(--mono);
+    font-size:11px; color:var(--muted); letter-spacing:.05em}
+  .readout b{color:var(--ink)}
+  .readout .gold{color:var(--token)}
+
+  /* Estatísticas */
+  .stats{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; width:100%;
+    margin-top:6px}
+  .stat{background:var(--panel-2); border:1px solid var(--line); border-radius:11px;
+    padding:11px 13px}
+  .stat .k{font-family:var(--mono); font-size:9.5px; letter-spacing:.16em;
+    text-transform:uppercase; color:var(--muted)}
+  .stat .v{font-family:var(--mono); font-size:21px; margin-top:3px}
+
+  /* Controles */
+  .rail{display:flex; flex-direction:column; gap:16px}
+  .block{padding:16px}
+  .block h2{font-family:var(--mono); font-size:11px; letter-spacing:.2em;
+    text-transform:uppercase; color:var(--muted); margin:0 0 13px; font-weight:600}
+  .row{display:flex; gap:9px; flex-wrap:wrap; align-items:center}
+
+  button{font-family:var(--mono); font-size:12px; letter-spacing:.04em;
+    color:var(--ink); background:var(--panel-2); border:1px solid var(--line);
+    padding:9px 13px; border-radius:9px; cursor:pointer; transition:.14s}
+  button:hover{border-color:var(--faint); background:#141c33}
+  button:focus-visible{outline:2px solid var(--primary); outline-offset:2px}
+  button.primary{background:linear-gradient(180deg,#6d9bff,#4d7af0);
+    border-color:#3f63c8; color:#04102e; font-weight:600}
+  button.primary:hover{filter:brightness(1.06)}
+  button.warn{border-color:#5a3a1a; color:var(--token)}
+  button.warn:hover{background:#241a0d}
+  button.on{background:#10271f; border-color:var(--cs); color:var(--cs)}
+  button:disabled{opacity:.4; cursor:not-allowed}
+
+  .field{display:flex; flex-direction:column; gap:7px; flex:1; min-width:150px}
+  .field label{font-family:var(--mono); font-size:10px; letter-spacing:.1em;
+    text-transform:uppercase; color:var(--muted); display:flex;
+    justify-content:space-between}
+  .field label span{color:var(--ink)}
+  input[type=range]{width:100%; accent-color:var(--primary)}
+  select{font-family:var(--mono); background:var(--panel-2); color:var(--ink);
+    border:1px solid var(--line); border-radius:9px; padding:8px 10px; font-size:12px}
+
+  /* Grade de processos */
+  .nodes{display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr));
+    gap:9px}
+  .ncard{border:1px solid var(--line); border-radius:11px; padding:10px;
+    background:var(--panel-2); display:flex; flex-direction:column; gap:8px}
+  .ncard .nh{display:flex; align-items:center; justify-content:space-between;
+    font-family:var(--mono); font-size:12px}
+  .ncard .nh .tag{width:8px; height:8px; border-radius:50%; background:var(--faint)}
+  .ncard.s-wait .tag{background:var(--wait)}
+  .ncard.s-cs .tag{background:var(--cs)}
+  .ncard.s-token .tag{background:var(--token)}
+  .ncard.s-dead{opacity:.5}
+  .ncard .nb{display:flex; gap:6px}
+  .ncard button{flex:1; padding:6px 4px; font-size:10.5px}
+
+  /* Log de eventos */
+  .log{font-family:var(--mono); font-size:11.5px; height:230px; overflow:auto;
+    padding:4px 2px; display:flex; flex-direction:column-reverse}
+  .log .e{padding:3px 6px; border-radius:5px; color:var(--muted);
+    display:flex; gap:9px; white-space:nowrap}
+  .log .e .ts{color:var(--faint)}
+  .log .e b{color:var(--ink); font-weight:600}
+  .log .e.cs{color:var(--cs)} .log .e.wait{color:var(--wait)}
+  .log .e.tok{color:var(--token)} .log .e.bad{color:var(--danger)}
+  .log .e.meta{color:var(--primary)}
+
+  .legend{display:flex; gap:16px; flex-wrap:wrap; font-family:var(--mono);
+    font-size:10.5px; color:var(--muted); margin-top:12px}
+  .legend i{display:inline-block; width:9px; height:9px; border-radius:50%;
+    margin-right:6px; vertical-align:middle}
+
+  @media(prefers-reduced-motion:reduce){
+    .lamp .dot{animation:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Sistemas Distribuídos · UFSC Araranguá</div>
+      <h1>Token Ring <span class="dim">/ exclusão mútua distribuída</span></h1>
+      <p class="sub">Um único token circula o anel via TCP. Só quem o detém entra
+        na seção crítica — por isso nunca há dois processos dentro ao mesmo tempo.</p>
+    </div>
+    <div class="lamp" id="lamp">
+      <span class="dot"></span>
+      <div><span id="lampText">EXCLUSÃO MÚTUA · OK</span>
+        <small>invariante: ≤ 1 processo na SC</small></div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- PALCO: o anel -->
+    <section class="card stage">
+      <div class="readout">
+        <div>TOKEN&nbsp;&nbsp;<b class="gold" id="rHolder">—</b></div>
+        <div>EST.&nbsp;&nbsp;&nbsp;<b id="rState">parado</b></div>
+      </div>
+      <svg id="ring" viewBox="0 0 560 560" role="img"
+           aria-label="Anel de processos com token circulando">
+        <defs>
+          <filter id="glowGold" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="6" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="glowCS" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="5" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <radialGradient id="tokenFill" cx="38%" cy="34%" r="70%">
+            <stop offset="0%" stop-color="#fff3cf"/>
+            <stop offset="55%" stop-color="#ffcf5c"/>
+            <stop offset="100%" stop-color="#f0a92e"/>
+          </radialGradient>
+        </defs>
+        <circle id="dirRing" cx="280" cy="280" r="196" fill="none"
+          stroke="var(--line)" stroke-width="1.5" stroke-dasharray="2 12"
+          stroke-linecap="round" opacity=".7"/>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+        <g id="trail"></g>
+        <circle id="token" r="11" fill="url(#tokenFill)" filter="url(#glowGold)"
+          opacity="0"/>
+      </svg>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Entradas na SC</div><div class="v" id="sCount">0</div></div>
+        <div class="stat"><div class="k">Na SC agora</div><div class="v" id="sNow">—</div></div>
+        <div class="stat"><div class="k">Processos</div><div class="v" id="sN">6</div></div>
+      </div>
+
+      <div class="legend">
+        <span><i style="background:var(--token)"></i>token</span>
+        <span><i style="background:var(--cs)"></i>na seção crítica</span>
+        <span><i style="background:var(--wait)"></i>aguardando SC</span>
+        <span><i style="background:var(--faint)"></i>ocioso</span>
+        <span><i style="background:var(--dead)"></i>inativo</span>
+      </div>
+    </section>
+
+    <!-- TRILHO DE CONTROLE -->
+    <aside class="rail">
+      <div class="card block">
+        <h2>Simulação</h2>
+        <div class="row" style="margin-bottom:13px">
+          <button class="primary" id="btnStart">INICIAR</button>
+          <button id="btnPause" disabled>PAUSAR</button>
+          <button class="warn" id="btnLose">PERDER TOKEN</button>
+          <button id="btnAuto">AUTOMÁTICO</button>
+        </div>
+        <div class="row">
+          <div class="field" style="max-width:140px; flex:0 0 auto">
+            <label>Processos</label>
+            <select id="selN">
+              <option>3</option><option>4</option><option>5</option>
+              <option selected>6</option><option>7</option><option>8</option>
+              <option>10</option><option>12</option>
+            </select>
+          </div>
+          <button id="btnRebuild" style="align-self:flex-end">RECONSTRUIR ANEL</button>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <div class="field">
+            <label>Velocidade do token <span id="vSpeed"></span></label>
+            <input type="range" id="rgSpeed" min="100" max="2500" step="100">
+          </div>
+          <div class="field">
+            <label>Tempo na SC <span id="vCs"></span></label>
+            <input type="range" id="rgCs" min="400" max="4000" step="100">
+          </div>
+        </div>
+      </div>
+
+      <div class="card block">
+        <h2>Processos</h2>
+        <div class="nodes" id="nodeCtrls"></div>
+      </div>
+
+      <div class="card block">
+        <h2>Eventos</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const CX=280, CY=280, R=196, NR=27;   // centro, raio do anel, raio do nó
+let model=null;           // estado vindo do backend
+let holder=null;          // id do nó com o token (ou null)
+let pos={x:CX,y:CY};      // posição animada do token
+let target={x:CX,y:CY};   // alvo da animação
+let tokenVisible=false;
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+const $=s=>document.querySelector(s);
+const nodesG=$('#nodes'), edgesG=$('#edges'), trailG=$('#trail'), tokenEl=$('#token');
+
+function coord(i,n,radius=R){
+  const a=-Math.PI/2 + i*2*Math.PI/n;
+  return {x:CX+radius*Math.cos(a), y:CY+radius*Math.sin(a)};
+}
+
+async function cmd(action,extra={}){
+  await fetch('/cmd',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action,...extra})});
+}
+
+/* ---------- desenho do anel ---------- */
+function buildRing(n){
+  edgesG.innerHTML=''; nodesG.innerHTML='';
+  // arestas direcionais entre nós consecutivos
+  for(let i=0;i<n;i++){
+    const a=coord(i,n), b=coord((i+1)%n,n);
+    const ux=(b.x-a.x), uy=(b.y-a.y), len=Math.hypot(ux,uy);
+    const nx=ux/len, ny=uy/len;
+    const x1=a.x+nx*NR, y1=a.y+ny*NR, x2=b.x-nx*NR, y2=b.y-ny*NR;
+    const ln=mk('line',{x1,y1,x2,y2,stroke:'var(--line)','stroke-width':2});
+    edgesG.appendChild(ln);
+    // seta de direção
+    const mxp=x2-nx*9, myp=y2-ny*9, ox=-ny, oy=nx;
+    const ar=mk('path',{d:`M${x2},${y2} L${mxp+ox*5},${myp+oy*5} L${mxp-ox*5},${myp-oy*5} Z`,
+      fill:'var(--faint)'});
+    edgesG.appendChild(ar);
+  }
+  for(let i=0;i<n;i++){
+    const p=coord(i,n);
+    const g=mk('g',{'data-id':i});
+    g.appendChild(mk('circle',{cx:p.x,cy:p.y,r:NR,fill:'var(--panel-2)',
+      stroke:'var(--faint)','stroke-width':2,'data-role':'ring'}));
+    const t=mk('text',{x:p.x,y:p.y+1,'text-anchor':'middle','dominant-baseline':'middle',
+      'font-family':'var(--mono)','font-size':14,'font-weight':600,fill:'var(--ink)'});
+    t.textContent='P'+i; g.appendChild(t);
+    const pt=mk('text',{x:p.x,y:p.y+NR+13,'text-anchor':'middle',
+      'font-family':'var(--mono)','font-size':9,fill:'var(--faint)'});
+    pt.textContent=':'+(6000+i); pt.setAttribute('data-role','port'); g.appendChild(pt);
+    nodesG.appendChild(g);
+  }
+}
+function mk(tag,attrs){
+  const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const k in attrs) el.setAttribute(k,attrs[k]);
+  return el;
+}
+
+/* ---------- aplica estado aos nós ---------- */
+function paintNodes(){
+  if(!model) return;
+  const n=model.total;
+  model.nodes.forEach(nd=>{
+    const g=nodesG.querySelector(`g[data-id="${nd.id}"]`);
+    if(!g) return;
+    const ring=g.querySelector('[data-role="ring"]');
+    let stroke='var(--faint)', sw=2, dash='', fill='var(--panel-2)', filt='';
+    if(!nd.alive){ stroke='var(--dead)'; dash='4 4'; }
+    else if(nd.in_cs){ stroke='var(--cs)'; sw=3; fill='#10271f'; filt='url(#glowCS)'; }
+    else if(nd.has_token || holder===nd.id){ stroke='var(--token)'; sw=3; }
+    else if(nd.wants_cs){ stroke='var(--wait)'; sw=2.5; }
+    ring.setAttribute('stroke',stroke);
+    ring.setAttribute('stroke-width',sw);
+    ring.setAttribute('stroke-dasharray',dash);
+    ring.setAttribute('fill',fill);
+    if(filt) ring.setAttribute('filter',filt); else ring.removeAttribute('filter');
+    g.style.opacity = nd.alive? 1 : .45;
+  });
+  // grade de controle
+  renderNodeCtrls();
+  $('#rHolder').textContent = holder===null? '—' : 'P'+holder;
+  $('#sNow').textContent = model.in_cs.length? model.in_cs.map(i=>'P'+i).join(',') : '—';
+  $('#sCount').textContent = model.cs_count;
+  $('#sN').textContent = n;
+}
+
+function setTokenTarget(){
+  if(holder===null){ tokenVisible=false; return; }
+  const n=model.total, p=coord(holder,n);
+  target={x:p.x,y:p.y}; tokenVisible=true;
+  if(reduce){ pos={...target}; }
+}
+
+/* loop de animação do token */
+function animate(){
+  if(tokenVisible){
+    pos.x += (target.x-pos.x)*0.18;
+    pos.y += (target.y-pos.y)*0.18;
+    tokenEl.setAttribute('cx',pos.x);
+    tokenEl.setAttribute('cy',pos.y);
+    tokenEl.setAttribute('opacity', Math.min(1,+tokenEl.getAttribute('opacity')+0.08));
+  }else{
+    tokenEl.setAttribute('opacity', Math.max(0,+tokenEl.getAttribute('opacity')-0.12));
+  }
+  requestAnimationFrame(animate);
+}
+
+/* ---------- controles por processo ---------- */
+function renderNodeCtrls(){
+  const host=$('#nodeCtrls');
+  if(host.childElementCount!==model.total){
+    host.innerHTML='';
+    model.nodes.forEach(nd=>{
+      const c=document.createElement('div'); c.className='ncard'; c.dataset.id=nd.id;
+      c.innerHTML=`<div class="nh"><span>P${nd.id}</span><span class="tag"></span></div>
+        <div class="nb">
+          <button data-act="request">PEDIR SC</button>
+          <button data-act="kill">DERRUBAR</button>
+        </div>`;
+      c.querySelector('[data-act="request"]').onclick=()=>cmd('request',{node:nd.id});
+      c.querySelector('[data-act="kill"]').onclick=()=>{
+        const alive=model.nodes[nd.id].alive;
+        cmd(alive?'kill':'revive',{node:nd.id});
+      };
+      host.appendChild(c);
+    });
+  }
+  model.nodes.forEach(nd=>{
+    const c=host.querySelector(`.ncard[data-id="${nd.id}"]`); if(!c) return;
+    c.className='ncard'+(!nd.alive?' s-dead':nd.in_cs?' s-cs':
+      (nd.has_token||holder===nd.id)?' s-token':nd.wants_cs?' s-wait':'');
+    const kb=c.querySelector('[data-act="kill"]');
+    kb.textContent = nd.alive? 'DERRUBAR':'REATIVAR';
+    c.querySelector('[data-act="request"]').disabled = !nd.alive;
+  });
+}
+
+/* ---------- log de eventos ---------- */
+const LABELS={
+  TOKEN_RECEBIDO:['recebeu o token','tok'], TOKEN_ENVIADO:['repassou o token','tok'],
+  ENTROU_SC:['ENTROU na seção crítica','cs'], SAIU_SC:['saiu da seção crítica','cs'],
+  PEDIU_SC:['pediu a seção crítica','wait'], NO_CAIU:['caiu (inativo)','bad'],
+  NO_REATIVADO:['reativado','meta'], TOKEN_PERDIDO:['TOKEN PERDIDO','bad'],
+  TOKEN_PERDIDO_PENDENTE:['token será perdido no próximo salto','bad'],
+  TOKEN_REGENERADO:['token REGENERADO','tok'], INICIADO:['simulação iniciada','meta'],
+  PAUSADO:['pausado','meta'], RETOMADO:['retomado','meta'],
+  ANEL_CRIADO:['anel reconstruído','meta'], AUTO:['modo automático','meta'],
+};
+function logEvent(ev){
+  const def=LABELS[ev.event]; if(!def) return;
+  const [txt,cls]=def;
+  const who = ev.node!=null? `P${ev.node} `
+            : ev.from!=null? `P${ev.from}→P${ev.to} ` : '';
+  const ts=new Date((ev.t||Date.now()/1000)*1000).toLocaleTimeString('pt-BR',{hour12:false});
+  const row=document.createElement('div'); row.className='e '+cls;
+  row.innerHTML=`<span class="ts">${ts}</span><span><b>${who}</b>${txt}</span>`;
+  const log=$('#log'); log.prepend(row);
+  while(log.childElementCount>120) log.lastChild.remove();
+}
+
+/* ---------- aplica um evento ao modelo ---------- */
+function applyEvent(ev){
+  switch(ev.event){
+    case 'ESTADO': applyState(ev.state); return;
+    case 'ANEL_CRIADO':                // anel reconstruído: recarrega o estado novo
+      fetch('/state').then(r=>r.json()).then(applyState); return;
+    case 'TOKEN_RECEBIDO': holder=ev.node; markToken(ev.node); break;
+    case 'TOKEN_ENVIADO': holder=ev.to; markToken(ev.to); break;
+    case 'TOKEN_PERDIDO': holder=null; clearToken(); break;
+    case 'TOKEN_REGENERADO': holder=ev.node; markToken(ev.node); break;
+    case 'ENTROU_SC': setFlag(ev.node,'in_cs',true); model.cs_count++;
+      if(model.in_cs.indexOf(ev.node)<0) model.in_cs.push(ev.node); checkMutex(); break;
+    case 'SAIU_SC': setFlag(ev.node,'in_cs',false);
+      model.in_cs=model.in_cs.filter(i=>i!==ev.node); break;
+    case 'PEDIU_SC': setFlag(ev.node,'wants_cs',true); break;
+    case 'NO_CAIU': setFlag(ev.node,'alive',false); if(holder===ev.node){holder=null;clearToken();} break;
+    case 'NO_REATIVADO': setFlag(ev.node,'alive',true); break;
+    case 'INICIADO': model.running=true; setRunningUI(true); break;
+    case 'PAUSADO': model.paused=true; $('#btnPause').textContent='RETOMAR'; break;
+    case 'RETOMADO': model.paused=false; $('#btnPause').textContent='PAUSAR'; break;
+    case 'AUTO': model.auto=ev.on; $('#btnAuto').classList.toggle('on',ev.on); break;
+  }
+  $('#rState').textContent = !model? 'parado' : model.paused?'pausado':model.running?'rodando':'parado';
+  paintNodes(); setTokenTarget();
+}
+/* aplica um snapshot completo de estado (conexão inicial ou anel reconstruído) */
+function applyState(state){
+  model=state; deriveHolder(); buildRing(model.total);
+  $('#selN').value=model.total; syncControls();
+  // ressincroniza a lâmpada de invariante com o backend (reset após reconstruir)
+  const bad=!model.mutex_ok;
+  $('#lamp').classList.toggle('bad',bad);
+  $('#lampText').textContent='EXCLUSÃO MÚTUA · '+(bad?'VIOLADA':'OK');
+  paintNodes(); setTokenTarget();
+}
+function deriveHolder(){
+  holder=null; if(!model) return;
+  const h=model.nodes.find(n=>n.has_token); if(h) holder=h.id;
+}
+function markToken(id){ if(model) model.nodes.forEach(n=>n.has_token=(n.id===id)); }
+function clearToken(){ if(model) model.nodes.forEach(n=>n.has_token=false); }
+function setFlag(id,k,v){ if(model&&model.nodes[id]) model.nodes[id][k]=v; }
+
+/* invariante de exclusão mútua */
+function checkMutex(){
+  if(model.in_cs.length>1){
+    model.mutex_ok=false;
+    $('#lamp').classList.add('bad');
+    $('#lampText').textContent='EXCLUSÃO MÚTUA · VIOLADA';
+  }
+}
+
+/* ---------- UI de controles ---------- */
+function setRunningUI(on){
+  $('#btnStart').disabled=on; $('#btnPause').disabled=!on;
+}
+function syncControls(){
+  $('#rgSpeed').value=model.delay_ms; $('#rgCs').value=model.cs_ms;
+  $('#vSpeed').textContent=model.delay_ms+'ms';
+  $('#vCs').textContent=model.cs_ms+'ms';
+  $('#btnAuto').classList.toggle('on',model.auto);
+  setRunningUI(model.running);
+  $('#btnPause').textContent=model.paused?'RETOMAR':'PAUSAR';
+}
+
+$('#btnStart').onclick=()=>cmd('start');
+$('#btnPause').onclick=()=>cmd('pause',{value:!model.paused});
+$('#btnLose').onclick=()=>cmd('lose_token');
+$('#btnAuto').onclick=()=>cmd('auto',{value:!model.auto});
+$('#btnRebuild').onclick=()=>cmd('setup',{n:+$('#selN').value});
+$('#rgSpeed').oninput=e=>{$('#vSpeed').textContent=e.target.value+'ms';
+  cmd('delay_ms',{value:+e.target.value});};
+$('#rgCs').oninput=e=>{$('#vCs').textContent=e.target.value+'ms';
+  cmd('cs_ms',{value:+e.target.value});};
+
+/* ---------- conexão SSE ---------- */
+function connect(){
+  const es=new EventSource('/events');
+  es.onmessage=m=>{
+    const ev=JSON.parse(m.data);
+    if(ev.event!=='ESTADO') logEvent(ev);
+    applyEvent(ev);
+  };
+  es.onerror=()=>{ /* EventSource reconecta sozinho */ };
+}
+
+buildRing(6);
+animate();
+connect();
+</script>
+</body>
+</html>

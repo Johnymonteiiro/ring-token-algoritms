@@ -1,0 +1,3 @@
+# Nenhuma dependência externa.
+# O projeto usa apenas a biblioteca padrão do Python 3.8+
+# (socket, socketserver, threading, http.server, json).
